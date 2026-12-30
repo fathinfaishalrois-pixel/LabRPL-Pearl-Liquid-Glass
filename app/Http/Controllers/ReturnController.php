@@ -33,15 +33,21 @@ class ReturnController extends Controller
         ]);
 
         DB::transaction(function () use ($loan, $data) {
-            foreach ($loan->items as $item) {
+            // Lock the loan first so concurrent return requests cannot both pass the status check.
+            $lockedLoan = Loan::whereKey($loan->getKey())->lockForUpdate()->firstOrFail();
+            abort_unless($lockedLoan->status === 'disetujui', 404);
+
+            $lockedLoan->load('items');
+            foreach ($lockedLoan->items as $item) {
                 Equipment::whereKey($item->equipment_id)->lockForUpdate()->firstOrFail()
                     ->increment('stock', $item->quantity);
             }
+
             ReturnRecord::create([
-                'loan_id' => $loan->id, 'returned_at' => now(),
+                'loan_id' => $lockedLoan->id, 'returned_at' => now(),
                 'condition' => $data['condition'], 'notes' => $data['notes'] ?? null,
             ]);
-            $loan->update(['status' => 'dikembalikan']);
+            $lockedLoan->update(['status' => 'dikembalikan']);
         });
 
         return redirect()->route('pengembalian.index')->with('success', 'Pengembalian dicatat dan stok diperbarui.');
